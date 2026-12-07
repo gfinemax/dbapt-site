@@ -14,6 +14,7 @@ import {
 } from "@/lib/pdf-upload-optimization";
 import { formatViewCount, formatViewCountBaseline, formatViewCountNumber } from "@/lib/view-count";
 import { getDisclosureCategoryLabel } from "@/lib/disclosure-category-label";
+import { correspondenceTypes, type CorrespondenceType } from "@/lib/correspondence-types";
 
 // ── 공개자료 문서함 분류 타입 ──
 export type MeetingCategory =
@@ -40,8 +41,7 @@ export type MeetingCategory =
   | "실적보고서"
   | "감리 보고서";
 
-export type CorrespondenceType = "발신" | "수신" | "회신" | "기타";
-type CategoryFilter = "전체" | MeetingCategory | "수신 공문" | "발신 공문" | "기타 공문";
+type CategoryFilter = "전체" | MeetingCategory | "수신 공문" | "발신 공문" | "기타 공문" | "공고";
 
 const PAGE_SIZE = 10;
 const CATEGORIES: CategoryFilter[] = [
@@ -58,6 +58,7 @@ const CATEGORIES: CategoryFilter[] = [
   "수신 공문",
   "발신 공문",
   "기타 공문",
+  "공고",
   "사업시행계획",
   "회계감사보고서",
   "연간자금운용계획",
@@ -121,13 +122,14 @@ function categoryLabelForDoc(doc: Pick<RowDocType, "category" | "title" | "corre
   const type = inferCorrespondenceType(doc);
   if (type === "수신") return "수신 공문";
   if (type === "기타") return "기타 공문";
+  if (type === "공고") return "공고";
   return "발신 공문";
 }
 
 function categoryFilterLabel(category: CategoryFilter) {
   if (category === "전체") return "전체 분류";
   return (category as string) === "수발신 공문" || category === "공문서"
-    ? "수신/발신/기타 공문"
+    ? "공문서"
     : getDisclosureCategoryLabel(category);
 }
 
@@ -260,6 +262,9 @@ function getInitialCategoryFilter(
   }
   if (initialCorrespondenceTypes?.length === 1 && initialCorrespondenceTypes[0] === "기타") {
     return "기타 공문";
+  }
+  if (initialCorrespondenceTypes?.length === 1 && initialCorrespondenceTypes[0] === "공고") {
+    return "공고";
   }
   if (initialCorrespondenceTypes?.some((type) => type === "발신" || type === "회신")) {
     return "발신 공문";
@@ -567,11 +572,9 @@ export function MeetingsTable({
           id: d.id, // String UUID
           category: normalizeMeetingCategory(d.subCategory),
           title: d.title,
-          date: d.documentDate 
-            ? d.documentDate.slice(0, 10).replace(/-/g, ".") 
-            : d.publishedAt 
-              ? d.publishedAt.slice(0, 10).replace(/-/g, ".") 
-              : d.createdAt.slice(0, 10).replace(/-/g, "."),
+          date: (d.correspondenceType === "공고"
+            ? d.publishedAt || d.createdAt
+            : d.documentDate || d.publishedAt || d.createdAt).slice(0, 10).replace(/-/g, "."),
           isImportant: !!d.isStarred || d.title.includes("★") || d.title.includes("중요"),
           correspondenceType: (d.correspondenceType as CorrespondenceType | null) || undefined,
           replyToDocumentId: d.replyToDocumentId || null,
@@ -604,6 +607,8 @@ export function MeetingsTable({
         realResult = realResult.filter((d) => ((d.category as string) === "수발신 공문" || d.category === "공문서") && (d.correspondenceType === "발신" || d.correspondenceType === "회신"));
       } else if (filterCat === "기타 공문") {
         realResult = realResult.filter((d) => ((d.category as string) === "수발신 공문" || d.category === "공문서") && d.correspondenceType === "기타");
+      } else if (filterCat === "공고") {
+        realResult = realResult.filter((d) => d.correspondenceType === "공고");
       } else if (filterCat !== "전체") {
         realResult = realResult.filter((d) =>
           d.category === filterCat ||
@@ -618,6 +623,11 @@ export function MeetingsTable({
       
       // 실제 발생일(사건일) 기준 내림차순 정렬, 단 중요 문서가 가장 위로 올라옴
       realResult.sort((a, b) => {
+        if (filterCat === "공고") {
+          const aDate = a.sourceDocument?.publishedAt || a.sourceDocument?.createdAt || a.date;
+          const bDate = b.sourceDocument?.publishedAt || b.sourceDocument?.createdAt || b.date;
+          return new Date(bDate).getTime() - new Date(aDate).getTime();
+        }
         if (a.isImportant && !b.isImportant) return -1;
         if (!a.isImportant && b.isImportant) return 1;
         return b.date.localeCompare(a.date);
@@ -1364,7 +1374,8 @@ export function MeetingsTable({
                     onChange={(e) => setEditingDoc((prev) => prev ? { ...prev, subCategory: e.target.value as MeetingCategory } : prev)}
                     className="w-full rounded-xl border border-[#f2f0ed] bg-[#fbfaf9] px-4 py-2.5 text-sm outline-none transition focus:bg-white focus:border-ember-orange"
                   >
-                    {CATEGORIES.filter((category): category is MeetingCategory => category !== "전체").map((category) => (
+                    <option value="공문서">공문서</option>
+                    {CATEGORIES.filter((category) => category !== "전체" && category !== "공고").map((category) => (
                       <option key={category} value={category}>
                         {categoryFilterLabel(category)}
                       </option>
@@ -1520,7 +1531,7 @@ export function MeetingsTable({
                         }}
                         className="w-full rounded-xl border border-[#f2f0ed] bg-[#fbfaf9] px-4 py-2.5 text-sm outline-none transition focus:bg-white focus:border-ember-orange"
                       >
-                        {(["수신", "발신", "회신"] as const).map((option) => (
+                        {correspondenceTypes.map((option) => (
                           <option key={option} value={option}>
                             {option}
                           </option>

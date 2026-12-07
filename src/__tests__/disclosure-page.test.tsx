@@ -399,6 +399,40 @@ describe("disclosure page", () => {
     expect(within(sentFolder as HTMLElement).queryByText("[동작구청] 2025년도 행정실태점검 시정조치 요구")).not.toBeInTheDocument();
   });
 
+  it("opens the announcements folder with only classified notices in publication order", () => {
+    const baseDocument = {
+      category: "DISCLOSURE",
+      subCategory: "공문서",
+      fileName: "notice.pdf",
+      fileSize: 1024,
+      status: "APPROVED",
+      createdAt: "2026-12-01T00:00:00.000Z",
+    } satisfies Partial<Document>;
+    const documents: Document[] = [
+      { ...baseDocument, id: "older", title: "총회 소집 공고", correspondenceType: "공고", isStarred: true, publishedAt: "2026-12-02T00:00:00.000Z", documentDate: "2026-12-20T00:00:00.000Z" },
+      { ...baseDocument, id: "newer", title: "후보자 등록 안내", correspondenceType: "공고", publishedAt: "2026-12-04T00:00:00.000Z" },
+      { ...baseDocument, id: "other", title: "기타 공고 참고자료", correspondenceType: "기타", publishedAt: "2026-12-05T00:00:00.000Z" },
+    ];
+    render(
+      <DisclosureClient
+        session={{ id: "member-1", loginId: "member", name: "조합원", role: "MEMBER" }}
+        documents={documents}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "3. 공문서" }));
+    fireEvent.click(screen.getByRole("button", { name: "공고" }));
+    const card = screen.getByRole("heading", { name: "공고 문서함" }).closest(".stone-card") as HTMLElement;
+    expect(within(card).queryByText("기타 공고 참고자료")).not.toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "자료실 열기" }));
+
+    const drawer = screen.getByLabelText("문서함 열기 상세 드로어");
+    const rows = within(drawer).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("후보자 등록 안내");
+    expect(rows[1]).toHaveTextContent("총회 소집 공고");
+  });
+
   it("opens shared card registration for delegate meeting minutes", () => {
     render(
       <DisclosureClient

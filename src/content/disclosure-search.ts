@@ -121,6 +121,16 @@ export const disclosureSearchFolders: DisclosureSearchFolder[] = [
     keywords: ["발신", "회신", "공문", "공문서", "조치결과", "유관기관"],
   },
   {
+    id: "administration-5",
+    tab: "administration",
+    tabLabel: "공문서",
+    title: "공고 문서함",
+    description: "총회 소집, 후보자 등록, 선거관리위원 모집 등 조합원 대상 공식 공고를 보관합니다.",
+    date: "",
+    subCategory: "공문서",
+    keywords: ["공고", "총회 소집", "후보자 등록", "선거관리위원 모집"],
+  },
+  {
     id: "administration-4",
     tab: "administration",
     tabLabel: "공문서",

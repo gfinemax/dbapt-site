@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { validCorrespondenceTypes } from "@/lib/correspondence-types";
 import { prisma } from "@/lib/db";
 import { notifyDisclosureDocumentApproved } from "@/lib/notifications/disclosure-notifications";
 import { upsertOpenChatAnnouncementForDocument } from "@/lib/notifications/openchat-announcements";
@@ -21,8 +22,6 @@ type UploadedDocumentFile = {
 type DisclosureNotificationDocument = Parameters<typeof notifyDisclosureDocumentApproved>[0]["document"];
 type OpenChatAnnouncementDocument = Parameters<typeof upsertOpenChatAnnouncementForDocument>[0]["document"];
 
-const CORRESPONDENCE_TYPES = new Set(["발신", "수신", "회신", "기타"]);
-
 function normalizeSubCategory(value: string) {
   if (value === "수신 공문" || value === "발신 공문" || value === "기타 공문" || value === "수발신 공문") {
     return "공문서";
@@ -35,7 +34,7 @@ function normalizeSubCategory(value: string) {
 function normalizeCorrespondenceType(value: unknown, category: string, subCategory: string, rawSubCategory = subCategory) {
   if (category !== "DISCLOSURE" || (subCategory !== "수발신 공문" && subCategory !== "공문서")) return null;
   const correspondenceType = typeof value === "string" ? value.trim() : "";
-  if (CORRESPONDENCE_TYPES.has(correspondenceType)) return correspondenceType;
+  if (validCorrespondenceTypes.has(correspondenceType)) return correspondenceType;
   if (rawSubCategory === "발신 공문") return "발신";
   if (rawSubCategory === "기타 공문") return "기타";
   return "수신";

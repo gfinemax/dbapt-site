@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
+import { validCorrespondenceTypes } from "@/lib/correspondence-types";
 import { prisma } from "@/lib/db";
 import { notifyDisclosureDocumentApproved } from "@/lib/notifications/disclosure-notifications";
 import { upsertOpenChatAnnouncementForDocument } from "@/lib/notifications/openchat-announcements";
@@ -118,8 +119,6 @@ const EDITABLE_DOCUMENT_FIELDS = [
   "appendAttachments",
   "socialImagePath",
 ] as const;
-
-const CORRESPONDENCE_TYPES = new Set(["발신", "수신", "회신", "기타"]);
 
 function normalizeSubCategory(value: string) {
   if (value === "수신 공문" || value === "발신 공문" || value === "기타 공문" || value === "수발신 공문") {
@@ -332,7 +331,7 @@ export async function PATCH(
 
     if (hasOwn(body, "correspondenceType")) {
       const correspondenceType = typeof body.correspondenceType === "string" ? body.correspondenceType.trim() : "";
-      if (correspondenceType && !CORRESPONDENCE_TYPES.has(correspondenceType)) {
+      if (correspondenceType && !validCorrespondenceTypes.has(correspondenceType)) {
         return NextResponse.json({ error: "수발신 구분이 올바르지 않습니다." }, { status: 400 });
       }
       data.correspondenceType = correspondenceType || null;

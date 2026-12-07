@@ -1,4 +1,4 @@
-type CorrespondenceType = "발신" | "수신" | "회신";
+import type { CorrespondenceType } from "@/lib/correspondence-types";
 
 type RelatedDocumentSource = {
   id: string;

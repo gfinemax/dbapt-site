@@ -11,6 +11,7 @@ import {
   type PdfUploadOptimizationMode,
 } from "@/lib/pdf-upload-optimization";
 import { getDisclosureCategoryLabel } from "@/lib/disclosure-category-label";
+import { correspondenceTypes as correspondenceTypeOptions, type CorrespondenceType as VisibleCorrespondenceType } from "@/lib/correspondence-types";
 
 type DocumentUploadFormProps = {
   onSuccess?: (document?: Document) => void;
@@ -44,20 +45,14 @@ const disclosureSubCategoryOptions = [
   "감리 보고서",
 ];
 
-const correspondenceTypeOptions = ["수신", "발신", "회신", "기타"] as const;
-type VisibleCorrespondenceType = (typeof correspondenceTypeOptions)[number];
-
-function getSubCategoryLabel(option: string) {
-  return option === "공문서" ? "수신/발신/기타 공문" : getDisclosureCategoryLabel(option);
-}
-
 function normalizeDefaultSubCategory(subCategory: string) {
-  return subCategory === "수신 공문" || subCategory === "발신 공문" || subCategory === "기타 공문" || subCategory === "공문서" || subCategory === "수발신 공문" ? "공문서" : subCategory;
+  return subCategory === "수신 공문" || subCategory === "발신 공문" || subCategory === "기타 공문" || subCategory === "공고" || subCategory === "수발신 공문" ? "공문서" : subCategory;
 }
 
 function getDefaultCorrespondenceType(subCategory: string): VisibleCorrespondenceType {
   if (subCategory === "발신 공문") return "발신";
   if (subCategory === "기타 공문") return "기타";
+  if (subCategory === "공고") return "공고";
   return "수신";
 }
 
@@ -364,7 +359,7 @@ export function DocumentUploadForm({
               >
                 {disclosureSubCategoryOptions.map((option) => (
                   <option key={option} value={option}>
-                    {getSubCategoryLabel(option)}
+                    {getDisclosureCategoryLabel(option)}
                   </option>
                 ))}
               </select>

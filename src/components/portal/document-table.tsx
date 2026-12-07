@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { PdfViewerModal } from "./pdf-viewer-modal";
 import { ContentLikeButton } from "@/components/content-like-button";
 import { getPdfRelatedDocument } from "@/lib/document-relations";
+import type { CorrespondenceType } from "@/lib/correspondence-types";
 import { formatViewCount } from "@/lib/view-count";
 import { DocumentBookmarkButton } from "./document-bookmark-button";
 import {
@@ -34,7 +35,7 @@ export type Document = {
   description: string | null;
   category: string;
   subCategory?: string | null;
-  correspondenceType?: "발신" | "수신" | "회신" | null;
+  correspondenceType?: CorrespondenceType | null;
   replyToDocumentId?: string | null;
   replyNotRequired?: boolean;
   replyDueDate?: string | null;

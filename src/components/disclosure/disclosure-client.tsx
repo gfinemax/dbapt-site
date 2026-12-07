@@ -2,11 +2,13 @@
 
 import { useState, useEffect, useRef, type FormEvent } from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { useRouter, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { getDisclosureCategoryLabel, QUARTERLY_PERFORMANCE_REPORT_LABEL } from "@/lib/disclosure-category-label";
-import { MeetingsTable, type MeetingCategory, type CorrespondenceType } from "./meetings-table";
+import { MeetingsTable, type MeetingCategory } from "./meetings-table";
+import type { CorrespondenceType } from "@/lib/correspondence-types";
 import { type Document } from "@/components/portal/document-table";
 import { DocumentBookmarkButton } from "@/components/portal/document-bookmark-button";
 
@@ -180,7 +182,7 @@ const disclosureData = {
   },
   administration: {
     title: "공문서",
-    subtitle: "구청, 서울시 등 유관기관 공문서와 사업시행 관련 행정 문서를 보관합니다.",
+    subtitle: "유관기관 공문서와 사업시행 관련 행정 문서, 조합원 대상 공식 공고를 확인할 수 있습니다.",
     badge: "Administration",
     items: [
       { 
@@ -210,6 +212,19 @@ const disclosureData = {
         preview: []
       },
       { 
+        id: "administration-5",
+        title: "공고 문서함",
+        desc: "총회 소집, 후보자 등록, 선거관리위원 모집 등 조합이 조합원에게 공식적으로 알리는 문서를 보관합니다.",
+        date: "",
+        subCategory: "공문서",
+        count: 0,
+        searchKey: "공고",
+        categoryKey: "DISCLOSURE",
+        bbsCategory: "공문서",
+        correspondenceTypes: ["공고"],
+        preview: []
+      },
+      {
         id: "administration-4", 
         title: "기타 공문서 문서함", 
         desc: "수신 및 발신 분류에 속하지 않는 협조전, 보고서 및 기타 행정 서류를 보관합니다.", 
@@ -270,6 +285,7 @@ const subMenus = {
   administration: [
     { label: "수신 공문", id: "administration-1" },
     { label: "발신 공문", id: "administration-2" },
+    { label: "공고", id: "administration-5" },
     { label: "기타 공문", id: "administration-4" },
   ],
   accounting: [
@@ -714,7 +730,7 @@ export function DisclosureClient({
                     setActiveSubTab(nextSubTab);
                   }}
                   className={cn(
-                    "px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all duration-150 cursor-pointer",
+                    "px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-midnight",
                     isActive
                       ? "bg-[#f8f7f4] border-midnight text-midnight font-extrabold shadow-2xs"
                       : "bg-white border-stone-surface text-ash hover:text-graphite hover:border-ash"
@@ -904,6 +920,9 @@ export function DisclosureClient({
                       const itemSubCategory = item.subCategory;
                       const itemSubCategoryAliases = getSubCategoryAliases(itemSubCategory).map(normalizeDisclosureSubCategory);
                       const cardContent = getCardContent(item);
+                      const isAnnouncementFolder = item.id === "administration-5";
+                      const getDisplayDate = (doc: Document) =>
+                        (isAnnouncementFolder ? doc.publishedAt : doc.documentDate || doc.publishedAt) || doc.createdAt;
                       const isEditingThisCardContent = editingCardContent?.itemId === item.id;
                       const realDocs = documents
                         .filter((doc) => {
@@ -919,8 +938,8 @@ export function DisclosureClient({
                           );
                         })
                         .sort((a, b) => {
-                          const aTime = new Date(a.documentDate || a.publishedAt || a.createdAt).getTime();
-                          const bTime = new Date(b.documentDate || b.publishedAt || b.createdAt).getTime();
+                          const aTime = new Date(getDisplayDate(a)).getTime();
+                          const bTime = new Date(getDisplayDate(b)).getTime();
                           return bTime - aTime;
                         });
                       const latestDoc = realDocs[0];
@@ -929,7 +948,7 @@ export function DisclosureClient({
                       const isEditingThisEmptyMessage = editingEmptyMessage?.subCategory === itemSubCategory;
                       const documentFolder: DisclosureDocumentFolder = {
                         id: `${item.id}-folder`,
-                        title: `${getDisclosureCategoryLabel(itemSubCategory)} 문서함`,
+                        title: isAnnouncementFolder ? cardContent.title : `${getDisclosureCategoryLabel(itemSubCategory)} 문서함`,
                         desc: cardContent.description,
                         date: item.date,
                         count: realDocs.length,
@@ -1079,7 +1098,7 @@ export function DisclosureClient({
                                     등록 자료
                                   </span>
                                   <span className="text-[10px] font-bold text-meadow-green">
-                                    최신 {formatDisclosureDate(latestDoc?.documentDate || latestDoc?.publishedAt || latestDoc?.createdAt)}
+                                    최신 {formatDisclosureDate(getDisplayDate(latestDoc))}
                                   </span>
                                 </div>
                                 <ul className="mt-2 space-y-1.5">
@@ -1090,7 +1109,7 @@ export function DisclosureClient({
                                           {doc.title}
                                         </p>
                                         <p className="mt-0.5 text-[9px] font-mono text-ash">
-                                          {formatDisclosureDate(doc.documentDate || doc.publishedAt || doc.createdAt)}
+                                          {formatDisclosureDate(getDisplayDate(doc))}
                                           {doc.isStarred ? " · 중요" : ""}
                                         </p>
                                       </div>
@@ -1139,6 +1158,10 @@ export function DisclosureClient({
                                   ))}
                                 </ul>
                               </div>
+                            ) : isAnnouncementFolder ? (
+                              <p className="rounded-xl border border-dashed border-stone-surface bg-parchment-card p-3 text-sm text-graphite">
+                                등록된 공고가 없습니다.
+                              </p>
                             ) : (
                               <div className="rounded-xl border border-dashed border-stone-surface bg-[#f8f7f4] p-3">
                                 {isEditingThisEmptyMessage && editingEmptyMessage ? (
@@ -1257,6 +1280,13 @@ export function DisclosureClient({
                                 자료실 열기
                               </Button>
                             </div>
+                          </div>
+                        ) : isAnnouncementFolder ? (
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <p className="text-xs text-graphite">공고를 열람하려면 조합원 로그인이 필요합니다.</p>
+                            <Button asChild size="sm" className="rounded-full bg-midnight text-white">
+                              <Link href="/login">조합원 로그인</Link>
+                            </Button>
                           </div>
                         ) : (
                           <div className="space-y-3">
