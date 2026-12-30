@@ -3449,8 +3449,7 @@ describe("news admin visible controls", () => {
     expect(within(panel).getByText("실제 자유게시글 내용")).toBeInTheDocument();
     const richContent = panel.querySelector(".notice-rich-content");
     expect(richContent?.parentElement).not.toHaveClass("pt-2");
-    expect(richContent).toHaveClass("text-[14px]");
-    expect(richContent).toHaveClass("leading-[1.6]");
+    expect(richContent).toHaveClass("text-base", "leading-[1.6]");
     expect(richContent).toHaveClass("max-sm:px-3", "max-sm:py-4");
     expect(richContent).not.toHaveClass("text-xs");
     expect(richContent).not.toHaveClass("leading-8");

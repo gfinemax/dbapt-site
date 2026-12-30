@@ -43,7 +43,7 @@ import {
 import { toKoreaDateTimeLocalValue } from "@/lib/news/korea-date-time";
 import { uploadPublicFile } from "@/lib/news/public-upload";
 import { copyFreeBoardOpenChatAnnouncement } from "@/lib/news/free-board-openchat";
-import { YouTubeVideoPlayer } from "./youtube-video-player";
+import { withLegacyBodyYouTube } from "@/lib/news/youtube";
 import { NaverMapField } from "./naver-map-field";
 import { NaverMapCard } from "./naver-map-card";
 import {
@@ -56,7 +56,7 @@ import type { CommentReactionSummaryItem } from "@/lib/news/comment-reactions";
 import { formatViewCount, formatViewCountBaseline, formatViewCountNumber } from "@/lib/view-count";
 import { SocialPreviewCropper } from "@/components/social-preview-cropper";
 import { ContentLikeButton } from "@/components/content-like-button";
-import { NoticeRichContent, NoticeRichEditor, getPlainNoticeText } from "./notice-rich-editor";
+import { NoticeRichContent, NoticeRichEditor, getPlainNoticeText, sanitizeNoticeContentHtml } from "./notice-rich-editor";
 import { PersonalBookmarkButton } from "./personal-bookmark-button";
 import { CommentReactionBar } from "./comment-reaction-bar";
 import { ContentShareActions } from "./content-share-actions";
@@ -298,7 +298,7 @@ export function FreeBoard({
   // New Post Form State
   const [writeTitle, setWriteTitle] = useState("");
   const [writeContent, setWriteContent] = useState("");
-  const [writeYouTubeUrl, setWriteYouTubeUrl] = useState("");
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [writeNaverMap, setWriteNaverMap] = useState<NaverMapDraft>(EMPTY_NAVER_MAP_DRAFT);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [editingPost, setEditingPost] = useState<FreeBoardPostListItem | null>(null);
@@ -320,7 +320,7 @@ export function FreeBoard({
     setEditingPost(null);
     setWriteTitle("");
     setWriteContent("");
-    setWriteYouTubeUrl("");
+    setIsUploadingImage(false);
     setWriteNaverMap({ ...EMPTY_NAVER_MAP_DRAFT });
     setWriteIsStarred(false);
     setWriteIsPublicShareEnabled(false);
@@ -345,7 +345,6 @@ export function FreeBoard({
     Boolean(
       writeTitle.trim() ||
       getPlainNoticeText(writeContent).trim() ||
-      writeYouTubeUrl.trim() ||
       writeNaverMap.url.trim() ||
       writeAttachmentPath ||
       writeSocialImagePath ||
@@ -368,8 +367,10 @@ export function FreeBoard({
     setShowWriteModal(false);
     setEditingPost(post);
     setWriteTitle(post.title);
-    setWriteContent(post.content);
-    setWriteYouTubeUrl(post.youtubeVideoId ? `https://youtu.be/${post.youtubeVideoId}` : "");
+    const body = post.youtubeVideoId && !/<[a-z][\s\S]*>/i.test(post.content)
+      ? "<p>" + sanitizeNoticeContentHtml(post.content) + "</p>"
+      : post.content;
+    setWriteContent(withLegacyBodyYouTube(body, post.youtubeVideoId));
     setWriteNaverMap(buildNaverMapDraft(post));
     setWritePostType(normalizeFreePostType(post.postType, isAdmin));
     setWriteIsStarred(!!post.isStarred);
@@ -524,6 +525,7 @@ export function FreeBoard({
 
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isUploadingImage) return;
     if (!writeTitle.trim() || !getPlainNoticeText(writeContent).trim()) {
       alert("제목과 본문을 모두 작성해 주십시오.");
       return;
@@ -553,7 +555,7 @@ export function FreeBoard({
             attachmentPath: writeAttachmentPath,
             attachmentName: writeAttachmentName,
             attachmentSize: writeAttachmentSize,
-            youtubeUrl: writeYouTubeUrl,
+            youtubeUrl: "",
             naverMap: writeNaverMap,
             socialImagePath,
             registeredAt: writeRegisteredAt,
@@ -584,7 +586,6 @@ export function FreeBoard({
             attachmentPath: writeAttachmentPath,
             attachmentName: writeAttachmentName,
             attachmentSize: writeAttachmentSize,
-            youtubeUrl: writeYouTubeUrl,
             naverMap: writeNaverMap,
             socialImagePath,
             registeredAt: writeRegisteredAt,
@@ -870,6 +871,8 @@ export function FreeBoard({
         <NoticeRichEditor
           value={writeContent}
           onChange={setWriteContent}
+          freeBoard
+          onImageUploadPending={setIsUploadingImage}
           onUploadImage={(file) => uploadPublicFile(file, "image")}
           ariaLabel="자유게시판 본문 편집창"
           placeholder="조합원님들과 공유하고 싶은 소통과 상생 의견을 자유롭게 기록해 주십시오."
@@ -877,21 +880,6 @@ export function FreeBoard({
         <p className="text-[10px] font-medium text-ash">
           이미지 버튼 또는 Ctrl+V로 본문에 이미지를 바로 넣고, 선택한 이미지는 크기를 조절할 수 있습니다.
         </p>
-        <div className="mt-4 space-y-1.5">
-          <label htmlFor="free-post-youtube-url" className="block text-[11px] font-bold text-charcoal-primary font-mono">
-            유튜브 동영상 주소 (선택)
-          </label>
-          <input
-            id="free-post-youtube-url"
-            type="url"
-            inputMode="url"
-            placeholder="https://youtu.be/..."
-            value={writeYouTubeUrl}
-            onChange={(event) => setWriteYouTubeUrl(event.target.value)}
-            className="w-full rounded-xl border border-stone-surface bg-white px-4 py-2.5 text-xs outline-none focus:border-sky-blue focus:ring-1 focus:ring-sky-blue"
-          />
-          <p className="text-[10px] text-ash">유튜브 공개 또는 일부 공개 영상 주소를 입력하면 게시글에서 바로 재생돼.</p>
-        </div>
         <NaverMapField id="free-post-map" value={writeNaverMap} onChange={setWriteNaverMap} />
       </section>
 
@@ -1318,7 +1306,7 @@ export function FreeBoard({
                   <div className="flex justify-end border-t border-stone-surface pt-4">
                     <Button
                       type="submit"
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || isUploadingImage}
                       className="rounded-full bg-midnight hover:bg-black text-white text-xs font-bold px-6 h-10 cursor-pointer disabled:opacity-50 transition-all duration-200 active:scale-95"
                     >
                       {isSubmitting ? "저장 중…" : "수정 완료"}
@@ -1409,7 +1397,6 @@ export function FreeBoard({
                   <span>•</span>
                   <span>댓글 {focusedPost.commentCount}개</span>
                 </div>
-                <YouTubeVideoPlayer videoId={focusedPost.youtubeVideoId} title={focusedPost.title} />
                 <NaverMapCard
                   url={focusedPost.naverMapUrl}
                   title={focusedPost.naverMapTitle}
@@ -1451,7 +1438,8 @@ export function FreeBoard({
               <div>
                 <NoticeRichContent
                   content={focusedPost.content}
-                  className="max-sm:px-3 max-sm:py-4"
+                  freeBoard
+                  legacyYouTubeVideoId={focusedPost.youtubeVideoId}
                   onInternalLinkClick={openFocusedPostFromLink}
                 />
               </div>
@@ -1794,6 +1782,8 @@ export function FreeBoard({
                       <NoticeRichEditor
                         value={writeContent}
                         onChange={setWriteContent}
+                        freeBoard
+                        onImageUploadPending={setIsUploadingImage}
                         onUploadImage={(file) => uploadPublicFile(file, "image")}
                         ariaLabel="자유게시판 본문 편집창"
                         placeholder="조합원님들과 공유하고 싶은 소통과 상생 의견을 자유롭게 기록해 주십시오."
@@ -1802,22 +1792,6 @@ export function FreeBoard({
                         이미지 버튼 또는 Ctrl+V로 본문에 이미지를 바로 넣고, 선택한 이미지는 크기를 조절할 수 있습니다.
                       </p>
                     </section>
-
-                    <div className="space-y-1.5">
-                      <label htmlFor="free-post-create-youtube-url" className="block text-[11px] font-bold text-charcoal-primary font-mono">
-                        유튜브 동영상 주소 (선택)
-                      </label>
-                      <input
-                        id="free-post-create-youtube-url"
-                        type="url"
-                        inputMode="url"
-                        placeholder="https://youtu.be/..."
-                        value={writeYouTubeUrl}
-                        onChange={(event) => setWriteYouTubeUrl(event.target.value)}
-                        className="w-full rounded-xl border border-stone-surface bg-white px-4 py-2.5 text-xs outline-none focus:border-sky-blue focus:ring-1 focus:ring-sky-blue"
-                      />
-                      <p className="text-[10px] text-ash">유튜브 공개 또는 일부 공개 영상 주소를 입력하면 게시글에서 바로 재생돼.</p>
-                    </div>
 
                     <NaverMapField id="free-post-create-map" value={writeNaverMap} onChange={setWriteNaverMap} />
 
@@ -1981,7 +1955,7 @@ export function FreeBoard({
                   >
                     <Button
                       type="submit"
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || isUploadingImage}
                       className="rounded-full bg-midnight hover:bg-black text-white text-xs font-bold px-6 h-10 cursor-pointer disabled:opacity-50 transition-all duration-200 active:scale-95"
                     >
                       {isSubmitting ? "작성 중…" : "게시글 작성 완료"}

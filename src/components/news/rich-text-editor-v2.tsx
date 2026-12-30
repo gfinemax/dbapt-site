@@ -9,7 +9,7 @@ import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
 import Underline from "@tiptap/extension-underline";
 import { Extension, mergeAttributes, Node } from "@tiptap/core";
-import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import {
   EditorContent,
   NodeViewWrapper,
@@ -40,13 +40,17 @@ import {
   RotateCw,
   Strikethrough,
   UnderlineIcon,
+  Video,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { NEWS_ARTICLE_BODY_SURFACE_CLASS } from "@/lib/news/content-layout";
+import { Dialog } from "radix-ui";
+import { BODY_YOUTUBE_TAG, isYouTubeVideoId, parseYouTubeVideoId } from "@/lib/news/youtube";
+import { FREE_BOARD_BODY_SURFACE_CLASS, NEWS_ARTICLE_BODY_SURFACE_CLASS } from "@/lib/news/content-layout";
 import {
   DEFAULT_EDITOR_FONT_SIZE,
+  FREE_BOARD_BODY_FONT_SIZE,
   DEFAULT_EDITOR_LINE_HEIGHT,
   DEFAULT_EDITOR_PARAGRAPH_SPACING,
   EDITOR_INDENT_STEP_PX,
@@ -65,6 +69,8 @@ type RichTextEditorV2Props = {
   value: string;
   onChange: (value: string) => void;
   onUploadImage: UploadImage;
+  onImageUploadPending?: (pending: boolean) => void;
+  freeBoard?: boolean;
   ariaLabel: string;
   placeholder: string;
 };
@@ -239,10 +245,10 @@ export function shouldMoveCursorToDocumentEndOnClick(editorRoot: HTMLElement, ta
   return !editorRoot.contains(range.commonAncestorContainer);
 }
 
-function findLastImageNode(editor: Editor): { pos: number; attrs: Record<string, unknown> } | null {
+function findLastImageNode(editor: Editor, src: string): { pos: number; attrs: Record<string, unknown> } | null {
   let found: { pos: number; attrs: Record<string, unknown> } | null = null;
   editor.state.doc.descendants((node, pos) => {
-    if (node.type.name === "image") {
+    if (node.type.name === "image" && node.attrs.src === src) {
       found = { pos, attrs: node.attrs };
     }
   });
@@ -1858,7 +1864,11 @@ const NoticeImage = Image.extend({
       ...this.parent?.(),
       width: {
         default: 100,
-        parseHTML: (element) => Number(element.getAttribute("data-width") || "100"),
+        parseHTML: (element) => {
+          const savedWidth = Number(element.getAttribute("data-width"));
+          const inlineWidth = Number(element.style.width.match(/^(\d{1,3})%$/)?.[1]);
+          return Math.min(100, Math.max(20, savedWidth || inlineWidth || 100));
+        },
         renderHTML: (attributes) => ({ "data-width": attributes.width }),
       },
       fit: {
@@ -1982,10 +1992,58 @@ const NoticeGallery = Node.create({
   },
 });
 
+const BodyYouTube = Node.create({
+  name: "bodyYouTube",
+  group: "block",
+  atom: true,
+  addAttributes() {
+    return { videoId: { rendered: false } };
+  },
+  parseHTML() {
+    return [{
+      tag: BODY_YOUTUBE_TAG,
+      getAttrs: (element) => {
+        const videoId = (element as HTMLElement).getAttribute("data-notice-youtube");
+        return isYouTubeVideoId(videoId) ? { videoId } : false;
+      },
+    }];
+  },
+  renderHTML({ node }) {
+    return ["div", { "data-notice-youtube": node.attrs.videoId }];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(({ node, selected }: NodeViewProps) => (
+      <NodeViewWrapper
+        contentEditable={false}
+        data-notice-youtube={node.attrs.videoId}
+        className={cn(
+          "my-3 flex max-w-[640px] items-center gap-2 rounded-xl bg-parchment-card px-4 py-3 text-sm font-semibold text-charcoal-primary ring-1 ring-inset ring-stone-surface",
+          selected && "ring-2 ring-sky-blue",
+        )}
+      >
+        <Video className="size-4 shrink-0" aria-hidden="true" />
+        유튜브 동영상
+      </NodeViewWrapper>
+    ));
+  },
+});
+
+function findBodyYouTube(editor: Editor): { pos: number; size: number; videoId: string } | undefined {
+  let video: ReturnType<typeof findBodyYouTube>;
+  editor.state.doc.descendants((node, pos) => {
+    if (!video && node.type.name === "bodyYouTube" && isYouTubeVideoId(node.attrs.videoId)) {
+      video = { pos, size: node.nodeSize, videoId: node.attrs.videoId };
+    }
+  });
+  return video;
+}
+
 export function RichTextEditorV2({
   value,
   onChange,
   onUploadImage,
+  onImageUploadPending,
+  freeBoard = false,
   ariaLabel,
   placeholder,
 }: RichTextEditorV2Props) {
@@ -1994,7 +2052,12 @@ export function RichTextEditorV2({
   const pasteImageFilesRef = useRef<(files: File[]) => void>(() => undefined);
   const lastEditorHtmlRef = useRef("");
   const [imageInsertMode, setImageInsertMode] = useState<ImageInsertMode>("inline");
+  const pendingImages = useRef(0);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState("");
+  const videoInsertPosition = useRef<number | null>(null);
+  const videoButtonRef = useRef<HTMLButtonElement>(null);
+  const [videoDraft, setVideoDraft] = useState<{ url: string; error: string; existing: boolean } | null>(null);
   const [linkDraft, setLinkDraft] = useState<LinkDraft | null>(null);
 
   const editor = useEditor({
@@ -2022,6 +2085,7 @@ export function RichTextEditorV2({
       }),
       NoticeImage.configure({ inline: true, allowBase64: false }),
       NoticeGallery,
+      BodyYouTube,
     ],
     content: normalizeEditorInputHtml(value || ""),
     editorProps: {
@@ -2031,11 +2095,12 @@ export function RichTextEditorV2({
         "data-placeholder": placeholder,
         class: cn(
           "min-h-[360px] w-full outline-none empty:before:text-ash empty:before:content-[attr(data-placeholder)] sm:min-h-[420px]",
-          NEWS_ARTICLE_BODY_SURFACE_CLASS,
+          freeBoard ? FREE_BOARD_BODY_SURFACE_CLASS : NEWS_ARTICLE_BODY_SURFACE_CLASS,
         ),
       },
       handleDOMEvents: {
         input: (view) => {
+          if (freeBoard) return false;
           const domHtml = view.dom.innerHTML;
           if (!lastEditorHtmlRef.current || hasEquivalentEditorHtml(domHtml, lastEditorHtmlRef.current)) {
             return false;
@@ -2073,6 +2138,11 @@ export function RichTextEditorV2({
         pasteImageFilesRef.current(files);
         return true;
       },
+    },
+    onTransaction: ({ transaction }) => {
+      if (videoInsertPosition.current !== null) {
+        videoInsertPosition.current = transaction.mapping.map(videoInsertPosition.current);
+      }
     },
     onUpdate: ({ editor: updatedEditor }) => {
       const updatedHtml = updatedEditor.getHTML();
@@ -2169,7 +2239,7 @@ export function RichTextEditorV2({
   }, [editor]);
 
   const currentFontSize = Number.parseInt(editor?.getAttributes("textStyle").fontSize || "", 10)
-    || DEFAULT_EDITOR_FONT_SIZE;
+    || (freeBoard ? FREE_BOARD_BODY_FONT_SIZE : DEFAULT_EDITOR_FONT_SIZE);
   const currentLineHeight = Number(editor?.getAttributes("paragraph").lineHeight)
     || DEFAULT_EDITOR_LINE_HEIGHT;
   const currentParagraphSpacing = Number.parseInt(editor?.getAttributes("paragraph").paragraphSpacing || "", 10);
@@ -2247,23 +2317,43 @@ export function RichTextEditorV2({
 
   const insertImageFiles = useCallback(async (files: File[]) => {
     if (!editor || files.length === 0) return;
+    let location = editor.state.selection.getBookmark();
+    const mapLocation = ({ transaction }: { transaction: Transaction }) => {
+      location = location.map(transaction.mapping);
+    };
+    editor.on("transaction", mapLocation);
+    pendingImages.current += 1;
     setIsUploadingImage(true);
+    setImageUploadError("");
+    onImageUploadPending?.(true);
     try {
-      const uploaded = await Promise.all(files.map((file) => onUploadImage(file)));
-      const urls = uploaded.map((item) => item.url);
-      if (urls.length > 1 && imageInsertMode !== "inline") {
-        editor.chain().focus().insertContent(buildGalleryHtml(imageInsertMode, urls)).run();
+      const uploads = await Promise.allSettled(files.map(async (file) => onUploadImage(file)));
+      if (editor.isDestroyed) return;
+
+      const urls = uploads.flatMap((result) => result.status === "fulfilled" ? [result.value.url] : []);
+      if (urls.length !== files.length) setImageUploadError("업로드하지 못한 이미지가 있습니다. 해당 이미지를 다시 선택해 주세요.");
+      if (urls.length === 0) return;
+
+      const { from, to } = location.resolve(editor.state.doc);
+      const gallery = urls.length > 1 && imageInsertMode !== "inline";
+      const html = gallery ? buildGalleryHtml(imageInsertMode, urls) : urls.map(buildImageHtml).join("");
+      if (!editor.commands.insertContentAt({ from, to }, html)) {
+        setImageUploadError("본문에 이미지를 삽입하지 못했습니다. 커서 위치를 확인하고 다시 시도해 주세요.");
         return;
       }
-      editor.chain().focus().insertContent(urls.map(buildImageHtml).join("")).run();
-      const lastImage = findLastImageNode(editor);
-      if (lastImage) {
-        editor.chain().focus().setNodeSelection(lastImage.pos).run();
+      if (!gallery) {
+        const lastImage = findLastImageNode(editor, urls[urls.length - 1]);
+        if (lastImage) editor.chain().focus().setNodeSelection(lastImage.pos).run();
       }
     } finally {
-      setIsUploadingImage(false);
+      editor.off("transaction", mapLocation);
+      pendingImages.current -= 1;
+      if (!editor.isDestroyed && pendingImages.current === 0) {
+        setIsUploadingImage(false);
+        onImageUploadPending?.(false);
+      }
     }
-  }, [editor, imageInsertMode, onUploadImage]);
+  }, [editor, imageInsertMode, onImageUploadPending, onUploadImage]);
 
   useEffect(() => {
     pasteImageFilesRef.current = (files: File[]) => {
@@ -2308,9 +2398,33 @@ export function RichTextEditorV2({
       label: selectedText,
       error: "",
       mode: "create",
-      replaceWholeContent: Boolean(selectedText && selectedText === editorText),
+      replaceWholeContent: Boolean(selectedText && selectedText === editorText &&
+        editor.state.doc.childCount === 1 && editor.state.doc.firstChild?.firstChild?.isText &&
+        editor.state.doc.firstChild.childCount === 1),
     });
   }, [editor]);
+
+  const closeVideoDialog = () => {
+    videoInsertPosition.current = null;
+    setVideoDraft(null);
+  };
+
+  const updateBodyVideo = (remove = false) => {
+    if (!editor || !videoDraft || videoInsertPosition.current === null) return;
+    const videoId = parseYouTubeVideoId(videoDraft.url);
+    if (!remove && !videoId) {
+      setVideoDraft({ ...videoDraft, error: "올바른 유튜브 주소를 입력해 주세요." });
+      return;
+    }
+    const current = findBodyYouTube(editor);
+    const position = videoInsertPosition.current;
+    const updated = editor.chain().command(({ tr, commands }) => {
+      if (!remove && !commands.insertContentAt(position, { type: "bodyYouTube", attrs: { videoId } })) return false;
+      if (current) tr.delete(tr.mapping.map(current.pos, 1), tr.mapping.map(current.pos + current.size, -1));
+      return true;
+    }).run();
+    if (updated) closeVideoDialog();
+  };
 
   const markButton = (
     label: string,
@@ -2513,6 +2627,27 @@ export function RichTextEditorV2({
         >
           대표+2
         </button>
+        {freeBoard && (
+          <button
+            ref={videoButtonRef}
+            type="button"
+            className="flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-semibold text-graphite hover:bg-parchment-card focus-visible:outline-2 focus-visible:outline-sky-blue"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (!editor) return;
+              const current = findBodyYouTube(editor);
+              videoInsertPosition.current = editor.state.selection.from;
+              setVideoDraft({
+                url: current ? `https://youtu.be/${current.videoId}` : "",
+                error: "",
+                existing: Boolean(current),
+              });
+            }}
+          >
+            <Video className="size-4" aria-hidden="true" />
+            유튜브 삽입
+          </button>
+        )}
         <input
           ref={fileInputRef}
           type="file"
@@ -2574,8 +2709,58 @@ export function RichTextEditorV2({
         </div>
       )}
 
+      <Dialog.Root open={videoDraft !== null} onOpenChange={(open) => { if (!open) closeVideoDialog(); }}>
+        {videoDraft && (
+          <Dialog.Portal>
+            <Dialog.Overlay className="fixed inset-0 z-[220] bg-black/35" />
+            <Dialog.Content
+              className="fixed top-1/2 left-1/2 z-[221] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-warm-canvas p-5 ring-1 ring-inset ring-stone-surface"
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                if (editor && !editor.isDestroyed) editor.commands.focus();
+                else videoButtonRef.current?.focus();
+              }}
+            >
+              <Dialog.Title className="text-base font-bold text-charcoal-primary">유튜브 영상 삽입</Dialog.Title>
+              <Dialog.Description className="mt-2 text-sm text-graphite">
+                {videoDraft.existing ? "게시글의 영상을 현재 커서 위치에 배치합니다." : "현재 커서 위치에 영상을 삽입합니다."}
+              </Dialog.Description>
+              <form className="mt-4 space-y-4" onSubmit={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                updateBodyVideo();
+              }}>
+                <label className="block text-sm font-semibold text-graphite">
+                  유튜브 주소
+                  <input
+                    inputMode="url"
+                    value={videoDraft.url}
+                    onChange={(event) => setVideoDraft({ ...videoDraft, url: event.target.value, error: "" })}
+                    placeholder="https://youtu.be/…"
+                    className="mt-1 w-full rounded-xl border border-stone-surface bg-white px-3 py-2.5 text-base font-normal outline-none focus:border-sky-blue focus:ring-2 focus:ring-sky-blue/25"
+                  />
+                </label>
+                {videoDraft.error && <p role="alert" className="text-sm text-coral-red">{videoDraft.error}</p>}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {videoDraft.existing && (
+                    <button type="button" className="mr-auto rounded-full px-3 py-2 text-sm font-semibold text-graphite underline" onClick={() => updateBodyVideo(true)}>
+                      영상 삭제
+                    </button>
+                  )}
+                  <Dialog.Close className="rounded-full bg-stone-surface px-4 py-2 text-sm font-bold text-graphite">취소</Dialog.Close>
+                  <button type="submit" className="rounded-full bg-midnight px-4 py-2 text-sm font-bold text-white">
+                    {videoDraft.existing ? "이 위치에 배치" : "삽입"}
+                  </button>
+                </div>
+              </form>
+            </Dialog.Content>
+          </Dialog.Portal>
+        )}
+      </Dialog.Root>
+
+      {imageUploadError && <p role="alert" className="border-t border-stone-surface px-3 py-2 text-sm text-coral-red">{imageUploadError}</p>}
       {isUploadingImage && (
-        <div className="absolute right-3 top-12 rounded-full bg-midnight px-3 py-1 text-xs font-bold text-white">
+        <div role="status" className="absolute right-3 top-12 rounded-full bg-midnight px-3 py-1 text-xs font-bold text-white">
           이미지 업로드 중
         </div>
       )}

@@ -2,8 +2,9 @@
 
 import { LinkIcon, Maximize2, RotateCw, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NEWS_ARTICLE_BODY_SURFACE_CLASS } from "@/lib/news/content-layout";
+import { FREE_BOARD_BODY_SURFACE_CLASS, NEWS_ARTICLE_BODY_SURFACE_CLASS } from "@/lib/news/content-layout";
 import { cn } from "@/lib/utils";
+import { BODY_YOUTUBE_PLAYER_CLASS, YOUTUBE_FRAME_ALLOW, bodyYouTubeBlocks, getYouTubeEmbedUrl, withLegacyBodyYouTube } from "@/lib/news/youtube";
 import {
   normalizeEditorFontSize,
   normalizeEditorIndentLevel,
@@ -20,6 +21,8 @@ type NoticeRichEditorProps = {
   value: string;
   onChange: (value: string) => void;
   onUploadImage: UploadImage;
+  onImageUploadPending?: (pending: boolean) => void;
+  freeBoard?: boolean;
   ariaLabel: string;
   placeholder: string;
 };
@@ -85,7 +88,7 @@ function readHtmlAttr(attrs: string, name: string) {
 
 function readStyleValue(attrs: string, name: string) {
   const style = readHtmlAttr(attrs, "style");
-  const pattern = new RegExp(`${name}\\s*:\\s*([^;]+)`, "i");
+  const pattern = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]+)`, "i");
   return style.match(pattern)?.[1]?.trim() || "";
 }
 
@@ -110,10 +113,18 @@ function normalizeFontSize(value: string) {
 function normalizeSafeColor(value: string) {
   const normalized = value.trim();
   if (/^#[0-9a-f]{6}$/i.test(normalized)) return normalized.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(normalized)) {
+    return "#" + [...normalized.slice(1).toLowerCase()].map((digit) => digit + digit).join("");
+  }
+  const rgb = normalized.match(/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i);
+  const channels = rgb?.slice(1).map(Number);
+  if (channels?.every((channel) => channel <= 255)) {
+    return "#" + channels.map((channel) => channel.toString(16).padStart(2, "0")).join("");
+  }
   return "";
 }
 
-function buildNoticeParagraphOpenTag(attrs: string) {
+function buildNoticeTextBlockOpenTag(tag: string, attrs: string) {
   const textAlign = normalizeTextAlign(readHtmlAttr(attrs, "data-text-align") || readStyleValue(attrs, "text-align"));
   const lineHeight = normalizeLineHeight(readHtmlAttr(attrs, "data-line-height") || readStyleValue(attrs, "line-height"));
   const paragraphSpacing = normalizeEditorParagraphSpacing(
@@ -140,7 +151,7 @@ function buildNoticeParagraphOpenTag(attrs: string) {
     styleParts.push(`margin-left:${indentLevel * EDITOR_INDENT_STEP_PX}px;`);
   }
   if (styleParts.length > 0) attrParts.push(`style="${styleParts.join("")}"`);
-  return attrParts.length > 0 ? `<p ${attrParts.join(" ")}>` : "<p>";
+  return attrParts.length > 0 ? `<${tag} ${attrParts.join(" ")}>` : `<${tag}>`;
 }
 
 function buildNoticeSpanOpenTag(attrs: string) {
@@ -171,7 +182,7 @@ function isTrustedNoticeImageSrc(src: string) {
 
 function getNoticeImageWidth(attrs: string) {
   const widthFromData = Number(readHtmlAttr(attrs, "data-width"));
-  const widthFromStyle = Number(attrs.match(/width\s*:\s*(\d{1,3})%/i)?.[1]);
+  const widthFromStyle = Number(readStyleValue(attrs, "width").match(/^(\d{1,3})%$/)?.[1]);
   return Math.min(100, Math.max(20, widthFromData || widthFromStyle || 100));
 }
 
@@ -514,13 +525,24 @@ function getSelectedRangeInEditor(editor: HTMLElement | null) {
   return range.cloneRange();
 }
 
-export function sanitizeNoticeContentHtml(content: string) {
-  if (!/<[a-z][\s\S]*>/i.test(content)) {
-    return linkPlainTextUrls(content);
-  }
+export function sanitizeNoticeContentHtml(content: string, legacyYouTubeVideoId?: string | null) {
+  const hasHtml = /<[a-z][\s\S]*>/i.test(content);
+  if (!hasHtml && !legacyYouTubeVideoId) return linkPlainTextUrls(content);
 
+  const body = (hasHtml ? content : "<p>" + linkPlainTextUrls(content) + "</p>")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(script|style|iframe|object|embed|form|input|button)\b[\s\S]*?<\/\1>/gi, "");
+  const bodyWithVideo = withLegacyBodyYouTube(body, legacyYouTubeVideoId);
+  let videoToken = "__NOTICE_YOUTUBE__";
+  while (bodyWithVideo.includes(videoToken)) videoToken += "_";
+  let videoSrc: string | null = null;
+  const withVideoPlaceholder = bodyWithVideo.replace(bodyYouTubeBlocks(), (_match, _quote, videoId: string) => {
+    if (videoSrc) return "";
+    videoSrc = getYouTubeEmbedUrl(videoId);
+    return videoSrc ? videoToken : "";
+  });
   const galleries: string[] = [];
-  const withGalleryPlaceholders = content.replace(
+  const withGalleryPlaceholders = withVideoPlaceholder.replace(
     /<div\b([^>]*)data-notice-gallery=(["'])(.*?)\2([^>]*)>([\s\S]*?)<\/div>/gi,
     (_match, _attrsBefore: string, _quote: string, layout: string, _attrsAfter: string, innerHtml: string) => {
       const gallery = sanitizeNoticeGalleryHtml(layout, innerHtml);
@@ -555,37 +577,51 @@ export function sanitizeNoticeContentHtml(content: string) {
       return `<a href="${escapeAttr(normalizedHref)}"${targetAttrs}>`;
     })
     .replace(/<br\b[^>]*\/?>/gi, "<br />")
-    .replace(/<p\b([^>]*)>/gi, (_match, attrs: string) => buildNoticeParagraphOpenTag(attrs))
+    .replace(/<(p|h[1-6])\b([^>]*)>/gi, (_match, tag: string, attrs: string) =>
+      buildNoticeTextBlockOpenTag(tag.toLowerCase(), attrs),
+    )
+    .replace(/<mark\b([^>]*)>/gi, (_match, attrs: string) => {
+      const color = normalizeSafeColor(readHtmlAttr(attrs, "data-color") || readStyleValue(attrs, "background-color"));
+      return color ? `<mark data-color="${color}" style="background-color:${color};">` : "<mark>";
+    })
+    .replace(/<(\/?)(s|strike|del)\b[^>]*>/gi, "<$1s>")
     .replace(/<span\b([^>]*)>/gi, (_match, attrs: string) => buildNoticeSpanOpenTag(attrs))
-    .replace(/<(\/?)(strong|b|em|i|u|ul|ol|li)\b[^>]*>/gi, "<$1$2>")
+    .replace(/<(\/?)(strong|b|em|i|u|ul|ol|li|blockquote)\b[^>]*>/gi, "<$1$2>")
     .replace(/<\/a\b[^>]*>/gi, "</a>")
     .replace(/<\/p\b[^>]*>/gi, "</p>")
     .replace(/<\/span\b[^>]*>/gi, "</span>")
-    .replace(/<(?!\/?(p|br|span|strong|b|em|i|u|ul|ol|li|a)\b)[^>]*>/gi, "");
+    .replace(/<(?!\/?(p|br|span|strong|b|em|i|u|ul|ol|li|a|mark|s|h[1-6]|blockquote)\b)[^>]*>/gi, "");
 
   const withVisibleEmptyParagraphs = sanitized.replace(/<p([^>]*)>\s*<\/p>/gi, "<p$1><br /></p>");
   const withImages = images.reduce((html, image, index) => html.replace(`__NOTICE_IMAGE_${index}__`, image), withVisibleEmptyParagraphs);
-  return galleries.reduce((html, gallery, index) => html.replace(`__NOTICE_GALLERY_${index}__`, gallery), withImages);
+  const withGalleries = galleries.reduce((html, gallery, index) => html.replace(`__NOTICE_GALLERY_${index}__`, gallery), withImages);
+  if (!videoSrc) return withGalleries;
+  const player = `<div class="${BODY_YOUTUBE_PLAYER_CLASS}" data-youtube-player="true"><iframe class="size-full" src="${videoSrc}" title="유튜브 동영상" loading="lazy" allow="${YOUTUBE_FRAME_ALLOW}" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>`;
+  return withGalleries.replace(/<[^>]*>|__NOTICE_YOUTUBE__[_]*/g, (part) => part === videoToken ? player : part);
 }
 
 export function NoticeRichContent({
   content,
   className,
   onInternalLinkClick,
+  legacyYouTubeVideoId,
+  freeBoard = false,
 }: {
   content: string;
   className?: string;
   onInternalLinkClick?: (href: string) => void;
+  legacyYouTubeVideoId?: string | null;
+  freeBoard?: boolean;
 }) {
-  const sanitizedContent = sanitizeNoticeContentHtml(content);
+  const sanitizedContent = sanitizeNoticeContentHtml(content, legacyYouTubeVideoId);
   const layerReserveHeight = getNoticeContentLayerReserveHeight(content);
 
   return (
     <div
       className={cn(
         "notice-rich-content whitespace-normal break-words",
-        "max-sm:[&_img]:!h-auto max-sm:[&_img]:!object-contain",
-        NEWS_ARTICLE_BODY_SURFACE_CLASS,
+        freeBoard ? FREE_BOARD_BODY_SURFACE_CLASS : NEWS_ARTICLE_BODY_SURFACE_CLASS,
+        !freeBoard && "max-sm:[&_img]:!h-auto max-sm:[&_img]:!object-contain",
         className,
       )}
       style={layerReserveHeight > 0 ? { paddingBottom: `calc(1.5rem + ${layerReserveHeight}px)` } : undefined}

@@ -1,4 +1,5 @@
 export const DEFAULT_EDITOR_FONT_SIZE = 14;
+export const FREE_BOARD_BODY_FONT_SIZE = 16;
 export const MIN_EDITOR_FONT_SIZE = 10;
 export const MAX_EDITOR_FONT_SIZE = 48;
 export const DEFAULT_EDITOR_LINE_HEIGHT = 1.6;
