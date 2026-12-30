@@ -177,7 +177,27 @@ function buildNoticeSpanOpenTag(attrs: string) {
 }
 
 function isTrustedNoticeImageSrc(src: string) {
-  return src.startsWith("/uploads/") || src.includes("/storage/v1/object/public/");
+  if (src.startsWith("/uploads/") || /^(?:https?:\/\/[^/?#\s]+)?\/storage\/v1\/object\/public\//i.test(src)) return true;
+
+  const embedded = src.match(/^data:image\/(jpeg|png|gif|webp);base64,([a-z0-9+/]+={0,2})$/i);
+  if (!embedded) return false;
+
+  const [, format, payload] = embedded;
+  if (payload.length % 4 !== 0) return false;
+  const signature = atob(payload.slice(0, 16));
+
+  switch (format.toLowerCase()) {
+    case "jpeg":
+      return signature.startsWith("\xff\xd8\xff");
+    case "png":
+      return signature.startsWith("\x89PNG\r\n\x1a\n");
+    case "gif":
+      return signature.startsWith("GIF87a") || signature.startsWith("GIF89a");
+    case "webp":
+      return signature.startsWith("RIFF") && signature.slice(8, 12) === "WEBP";
+    default:
+      return false;
+  }
 }
 
 function getNoticeImageWidth(attrs: string) {

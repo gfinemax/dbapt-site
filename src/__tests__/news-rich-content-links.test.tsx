@@ -53,6 +53,38 @@ describe("notice rich content links", () => {
     expect(html.match(/<img/g)).toHaveLength(2);
   });
 
+  it("keeps saved base64 photos in the free board reader and in image galleries", () => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aI7sAAAAASUVORK5CYII=";
+    const jpeg = "data:image/jpeg;base64," + btoa("\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01");
+    render(
+      <NoticeRichContent freeBoard content={`
+        <p><img src="${jpeg}" alt="저장된 사진" data-width="50" /></p>
+        <div data-notice-gallery="two-column">
+          <img src="${png}" alt="내장 이미지" />
+          <img src="/uploads/second.png" alt="파일 이미지" />
+        </div>`} />,
+    );
+
+    expect(screen.getByAltText("저장된 사진")).toHaveAttribute("src", jpeg);
+    expect(screen.getByAltText("저장된 사진")).toHaveStyle({ width: "50%" });
+    expect(screen.getByAltText("내장 이미지")).toHaveAttribute("src", png);
+    expect(screen.getByAltText("내장 이미지").parentElement).toHaveAttribute("data-notice-gallery", "two-column");
+  });
+
+  it("drops non-raster and mislabeled data URLs from body image tags", () => {
+    const invalidSources = [
+      "data:image/svg+xml;base64," + btoa("<svg></svg>"),
+      "data:image/jpeg;base64," + btoa("<html>unsafe</html>"),
+      "data:image/png;base64,iVBORw0KGgo*",
+      "data:text/html;base64," + btoa("<img />"),
+      "blob:https://example.com/upload",
+      "data:image/svg+xml,<svg>/storage/v1/object/public/</svg>",
+      "javascript:/storage/v1/object/public/",
+    ];
+    const html = sanitizeNoticeContentHtml(invalidSources.map((src) => `<p><img src="${src}" /></p>`).join(""));
+    expect(html).not.toContain("<img");
+  });
+
   it("renders saved two-column galleries as two visible grid columns", () => {
     render(
       <NoticeRichContent content='<div data-notice-gallery="two-column"><img src="/uploads/gallery-left.png" alt="왼쪽 이미지" /><img src="/uploads/gallery-right.png" alt="오른쪽 이미지" /></div>' />,

@@ -26,3 +26,9 @@
 
 - Result: PASS
 - Required action: none
+
+## 후속 검토 · 본문에 내장된 사진
+
+- Chrome 데스크톱 및 390px 화면에서 내장 PNG와 사진 앞뒤 문단 순서를 확인했다.
+- 열람 화면은 저장된 사진의 위치와 기존 너비를 따른다. 게시글 접근 조건은 기존 설계를 따른다.
+- Result: PASS
